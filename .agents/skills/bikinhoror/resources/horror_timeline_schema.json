@@ -1,0 +1,77 @@
+{
+  "_comment": "Contoh skema timeline.json & audio_plan.json untuk workflow Animasi Horor 2D",
+  "timeline_json_example": {
+    "title": "Judul Cerita Horor",
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "duration": 120.0,
+    "cues": {
+      "scene2_cut": 18.5,
+      "jumpscare_1": 42.0,
+      "climax_reveal": 98.5,
+      "ending_slam": 115.0
+    },
+    "previewMoments": [
+      { "label": "S1: Pembuka Lokasi", "time": 2.0 },
+      { "label": "S2: Dialog Tokoh A", "time": 10.5 },
+      { "label": "S3: Jumpscare Utama", "time": 42.6 },
+      { "label": "S4: Klimaks Arwah", "time": 99.2 }
+    ],
+    "lipsyncQaCases": [
+      { "label": "Tokoh A (CU)", "time": 10.5, "speaker": "tokoh_a", "cropBox": [440, 160, 820, 480] },
+      { "label": "Tokoh B (CU)", "time": 24.0, "speaker": "tokoh_b", "cropBox": [460, 170, 840, 490] }
+    ]
+  },
+  "audio_plan_json_example": {
+    "seed": 666,
+    "tail_silence": 4.2,
+    "sources": {
+      "narator": "vo_narator_raw.wav",
+      "dialog": "vo_dialog_raw.wav"
+    },
+    "sequence": [
+      {
+        "id": "N1",
+        "scene": "S1",
+        "speaker": "narrator",
+        "source": "narator",
+        "src_start": 0.0,
+        "src_end": 12.5,
+        "gap_before": 1.6,
+        "room": "narrator",
+        "text": "Malam itu hujan turun deras di rumah tua ujung desa."
+      },
+      {
+        "id": "D1",
+        "scene": "S2",
+        "speaker": "tokoh_a",
+        "source": "dialog",
+        "src_start": 0.0,
+        "src_end": 4.8,
+        "gap_before": 0.8,
+        "room": "hall",
+        "text": "Kamu dengar suara langkah di lantai atas tadi?"
+      }
+    ],
+    "cues": {
+      "jumpscare_1": "N1:end+4.2",
+      "climax_reveal": "D1:end+3.0"
+    },
+    "score": {
+      "dread_start": "N1:start+2.0",
+      "pelog_start": "N1:end+0.2",
+      "pelog_enabled": true,
+      "pelog_deep_from": "D1:end+1.0",
+      "heartbeat_zones": [
+        { "start": "N1:start+2.0", "end": "D1:start", "bpm_start": 74, "bpm_end": 96, "amp_start": 0.50, "amp_end": 0.78 },
+        { "start": "D1:start", "end": "END", "bpm_start": 88, "bpm_end": 124, "amp_start": 0.65, "amp_end": 0.92 }
+      ]
+    },
+    "sfx": [
+      { "at": "N1:end+0.2", "type": "tension_riser", "dur": 4.0, "gain": 0.88 },
+      { "at": "N1:end+4.2", "type": "gong_stinger", "dur": 3.4, "screech": 0.52, "gain": 1.0 },
+      { "at": "D1:end+1.2", "type": "thunder", "dur": 3.5, "gain": 0.94 }
+    ]
+  }
+}

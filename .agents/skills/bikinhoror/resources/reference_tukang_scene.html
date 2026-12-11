@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" href="data:," />
+  <title>Tukang Bangunan di Rumah Arwah (Full 16:9 Clean)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1280px; height: 720px; overflow: hidden;
+      background: #040608;
+    }
+    #stage { position: relative; width: 1280px; height: 720px; overflow: hidden; background: #040608; }
+    canvas#main-canvas { position: absolute; inset: 0; width: 1280px; height: 720px; display: block; }
+
+    /* Petromaks-style subtle lower-left serif scene stamp (NO subtitles) */
+    #scene-stamp {
+      pointer-events: none; position: absolute; left: 38px; bottom: 34px;
+      font-family: 'Georgia', 'Times New Roman', serif;
+      font-style: italic; font-size: 26px; font-weight: 700;
+      color: #f0e8d8;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.96), 0 0 18px rgba(0, 0, 0, 0.9);
+      letter-spacing: 0.02em;
+      opacity: 0;
+    }
+    #fade-curtain { pointer-events: none; position: absolute; inset: 0; background: #020305; opacity: 0; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="main-canvas" width="1280" height="720"></canvas>
+    <div id="scene-stamp"></div>
+    <div id="fade-curtain"></div>
+  </div>
+
+  <script type="module">
+    const W = 1280, H = 720;
+    const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const smoothstep = (e0, e1, x) => {
+      const u = clamp((x - e0) / Math.max(e1 - e0, 1e-6), 0, 1);
+      return u * u * (3 - 2 * u);
+    };
+    const easeInOut = (u) => {
+      const t = clamp(u, 0, 1);
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    };
+
+    const [timeline, lipsync] = await Promise.all([
+      fetch('./full_timeline.json').then(r => r.json()),
+      fetch('./full_lipsync.json').then(r => r.json()),
+    ]);
+    const DUR = timeline.duration;
+    const CUES = timeline.cues;
+
+    const loadImg = (src) => new Promise((res, rej) => {
+      const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src;
+    });
+
+    const [
+      imgS1, imgS2, imgS3, imgS4, imgS5, imgS6,
+      imgS7, imgS8, imgS9, imgS10, imgS11, imgS12,
+      imgS13, imgS14, imgS15, imgS16,
+    ] = await Promise.all([
+      loadImg('./assets/shot01_warung_wide.jpg'),
+      loadImg('./assets/shot02_warung_mid.jpg'),
+      loadImg('./assets/shot03_rumah_joko.jpg'),
+      loadImg('./assets/shot04_tangga_kerja.jpg'),
+      loadImg('./assets/shot05_bayi_tangga.jpg'),
+      loadImg('./assets/shot06_jatuh_lantai.jpg'),
+      loadImg('./assets/shot07_teras_2shot.jpg'),
+      loadImg('./assets/shot08_cu_yono.jpg'),
+      loadImg('./assets/shot09_cu_mandor.jpg'),
+      loadImg('./assets/shot10_motor_malam.jpg'),
+      loadImg('./assets/shot11_gerbang_hantu.jpg'),
+      loadImg('./assets/shot12_semprot_cat.jpg'),
+      loadImg('./assets/shot13_ayunan_hantu.jpg'),
+      loadImg('./assets/shot14_sholat_awal.jpg'),
+      loadImg('./assets/shot15_sholat_teror.jpg'),
+      loadImg('./assets/shot16_cu_mandor_doa.jpg'),
+    ]);
+
+    const canvas = document.getElementById('main-canvas');
+    const ctx = canvas.getContext('2d');
+    const stampEl = document.getElementById('scene-stamp');
+    const fadeEl = document.getElementById('fade-curtain');
+
+    // Offscreen 1280x720 scene buffer so direct in-scene lip-sync & props track camera zoom/pan!
+    const sceneBuf = document.createElement('canvas');
+    sceneBuf.width = W; sceneBuf.height = H;
+    const sctx = sceneBuf.getContext('2d');
+
+    // Rotated local mouth buffer (large enough for close-up faces S8/S9/S16)
+    const patchBuf = document.createElement('canvas');
+    patchBuf.width = 240; patchBuf.height = 240;
+    const pctx = patchBuf.getContext('2d');
+
+    window.DEBUG_LIP_STATE = null;
+
+    const hash = (n) => {
+      const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    };
+
+    // Stepped 10 fps comic lip-sync state (STRICT: narrator ALWAYS returns state 0, amp 0)
+    function getLipState(t) {
+      if (window.DEBUG_LIP_STATE) {
+        return {
+          amp: window.DEBUG_LIP_STATE.amp ?? 0.5,
+          state: window.DEBUG_LIP_STATE.state ?? 0,
+          speaker: window.DEBUG_LIP_STATE.speaker ?? 'both',
+        };
+      }
+      const fps = lipsync.fps || 30;
+      const fCur = clamp(Math.floor(t * fps), 0, lipsync.frames - 1);
+      const speaker = lipsync.speaker[fCur] || 'none';
+      if (speaker === 'none' || speaker === 'narrator') {
+        return { amp: 0, state: 0, speaker };
+      }
+      const stepFrame = Math.floor(t * 10) * Math.round(fps / 10) + 1;
+      const f = clamp(stepFrame, 0, lipsync.frames - 1);
+      let sum = 0;
+      for (let d = -1; d <= 1; d++) sum += lipsync.amp[clamp(f + d, 0, lipsync.frames - 1)] || 0;
+      const avg = sum / 3;
+      let state = 0;
+      if (avg >= 0.70) state = 3;
+      else if (avg >= 0.38) state = 2;
+      else if (avg >= 0.14) state = 1;
+      return { amp: avg, state, speaker };
+    }
+
+    // Calibrated in-scene mouth configs (1280x720 source space) from face microgrids
+    const MOUTHS = {
+      // --- Part 1 (QA-verified & approved) ---
+      ibuS2: {
+        cx: 0.241 * W, cy: 0.272 * H, angle: 0.0,
+        halfW: 10.5, chinH: 20.0,
+        drops: [0, 2.4, 4.8, 7.2],
+        wScales: [1.0, 0.78, 0.90, 1.00],
+        cavTop: '#241010', cavBot: '#461e1d', teeth: true,
+      },
+      yonoS6: {
+        cx: 0.402 * W, cy: 0.736 * H, angle: -1.16,
+        halfW: 6.2, chinH: 14.0,
+        drops: [0, 1.4, 2.8, 4.2],
+        wScales: [1.0, 0.76, 0.88, 0.98],
+        cavTop: '#0e0707', cavBot: '#241010', teeth: false,
+      },
+      mandorS6: {
+        cx: 0.695 * W, cy: 0.344 * H, angle: 0.22,
+        halfW: 6.5, chinH: 16.0,
+        drops: [0, 1.5, 3.0, 4.5],
+        wScales: [1.0, 0.78, 0.90, 1.00],
+        cavTop: '#120808', cavBot: '#2a1212', teeth: false,
+      },
+      // --- Part 2 (calibrated from tb_full_face_microgrid & _2) ---
+      yonoS7: {
+        cx: 0.352 * W, cy: 0.382 * H, angle: -0.06,
+        halfW: 7.5, chinH: 16.0,
+        drops: [0, 1.6, 3.3, 5.0],
+        wScales: [1.0, 0.76, 0.88, 0.98],
+        cavTop: '#140808', cavBot: '#2e1414', teeth: false,
+      },
+      mandorS7: {
+        cx: 0.652 * W, cy: 0.350 * H, angle: 0.02,
+        halfW: 9.0, chinH: 18.0,
+        drops: [0, 1.8, 3.6, 5.5],
+        wScales: [1.0, 0.78, 0.90, 0.98],
+        cavTop: '#140808', cavBot: '#2e1414', teeth: false,
+      },
+      yonoS8: {
+        cx: 0.629 * W, cy: 0.495 * H, angle: -0.02,
+        halfW: 41.0, chinH: 64.0,
+        drops: [0, 4.5, 9.5, 14.8],
+        wScales: [1.0, 0.76, 0.88, 0.96],
+        cavTop: '#120707', cavBot: '#2e1313', teeth: true, teethMin: 11.5,
+      },
+      mandorS9: {
+        cx: 0.505 * W, cy: 0.456 * H, angle: 0.01,
+        halfW: 44.0, chinH: 66.0,
+        drops: [0, 4.5, 9.5, 15.0],
+        wScales: [1.0, 0.78, 0.90, 0.98],
+        cavTop: '#140808', cavBot: '#301414', teeth: true, teethMin: 11.5,
+      },
+      mandorS12: {
+        cx: 0.617 * W, cy: 0.264 * H, angle: 0.02,
+        halfW: 10.5, chinH: 20.0,
+        drops: [0, 1.8, 3.6, 5.4],
+        wScales: [1.0, 0.78, 0.90, 0.98],
+        cavTop: '#120808', cavBot: '#2a1212', teeth: false,
+      },
+      mandorS16: {
+        cx: 0.451 * W, cy: 0.364 * H, angle: 0.03,
+        halfW: 28.0, chinH: 42.0,
+        drops: [0, 3.2, 6.8, 10.5],
+        wScales: [1.0, 0.76, 0.88, 0.96],
+        cavTop: '#0e0606', cavBot: '#261010', teeth: false,
+      },
+    };
+
+    function applyInSceneLipSync(srcImg, cfg, lipState, isSpeaking) {
+      if (!cfg || !isSpeaking || lipState === 0) return;
+      const st = clamp(lipState, 0, 3);
+      const drop = cfg.drops[st] || 0;
+      if (drop < 0.5) return;
+
+      const pw = patchBuf.width, ph = patchBuf.height;
+      const hx = pw * 0.5, hy = ph * 0.5;
+
+      pctx.save();
+      pctx.clearRect(0, 0, pw, ph);
+      pctx.translate(hx, hy);
+      pctx.rotate(-cfg.angle);
+      pctx.drawImage(srcImg, -cfg.cx, -cfg.cy, W, H);
+      pctx.restore();
+
+      const hwFull = cfg.halfW;
+      const hwAct = hwFull * (cfg.wScales[st] || 1.0);
+      const xStart = Math.floor(hx - hwFull);
+      const xEnd = Math.ceil(hx + hwFull);
+
+      const evalDrop = (x) => {
+        const s = (x - hx) / Math.max(hwAct, 2);
+        if (Math.abs(s) >= 1) return 0;
+        return drop * Math.pow(Math.cos(s * Math.PI * 0.5), 1.35);
+      };
+
+      sctx.save();
+      sctx.translate(cfg.cx, cfg.cy);
+      sctx.rotate(cfg.angle);
+
+      // Tapered anatomical comic mouth cavity
+      sctx.beginPath();
+      sctx.moveTo(-hwFull, 0);
+      sctx.lineTo(hwFull, 0);
+      for (let x = xEnd; x >= xStart; x--) {
+        const d = evalDrop(x);
+        sctx.lineTo(x - hx, d + 1.2);
+      }
+      sctx.closePath();
+
+      sctx.save();
+      sctx.clip();
+      const cg = sctx.createLinearGradient(0, 0, 0, Math.max(drop, 3));
+      cg.addColorStop(0, cfg.cavTop);
+      cg.addColorStop(1, cfg.cavBot);
+      sctx.fillStyle = cg;
+      sctx.fillRect(-hwFull - 2, -3, hwFull * 2 + 4, drop + 8);
+
+      const teethThresh = cfg.teethMin ?? 5.0;
+      if (cfg.teeth && drop >= teethThresh) {
+        const th = clamp(drop * 0.24, 1.4, 3.8);
+        const tg = sctx.createLinearGradient(-hwAct, 0, hwAct, 0);
+        tg.addColorStop(0, '#6e645b');
+        tg.addColorStop(0.28, '#cfc5b4');
+        tg.addColorStop(0.72, '#cfc5b4');
+        tg.addColorStop(1, '#6e645b');
+        sctx.fillStyle = tg;
+        sctx.beginPath();
+        sctx.moveTo(-hwAct * 0.78, 0.4);
+        sctx.lineTo(hwAct * 0.78, 0.4);
+        sctx.quadraticCurveTo(0, 0.4 + th * 1.12, -hwAct * 0.78, 0.4);
+        sctx.fill();
+      }
+      sctx.restore();
+
+      // Shift real painted lower lip + chin pixels cleanly per column from patchBuf
+      for (let x = xStart; x <= xEnd; x++) {
+        const d = evalDrop(x);
+        if (d < 0.15) continue;
+        const sFull = (x - hx) / Math.max(hwFull, 2);
+        const chinY = cfg.chinH - 4.0 * sFull * sFull;
+        if (chinY <= 4) continue;
+        const dstBot = chinY + d * 0.28;
+        sctx.drawImage(
+          patchBuf,
+          x, hy - 0.5, 1.2, chinY + 0.5,
+          x - hx, d - 0.5, 1.2, Math.max(2, dstBot - (d - 0.5))
+        );
+      }
+
+      // Crisp comic ink lip border
+      sctx.strokeStyle = 'rgba(18, 10, 10, 0.82)';
+      sctx.lineWidth = hwFull > 22 ? 1.8 : 1.2;
+      sctx.beginPath();
+      sctx.moveTo(-hwFull, 0);
+      sctx.lineTo(hwFull, 0);
+      sctx.stroke();
+
+      sctx.strokeStyle = 'rgba(22, 12, 12, 0.62)';
+      sctx.lineWidth = hwFull > 22 ? 1.4 : 1.0;
+      sctx.beginPath();
+      for (let x = xStart; x <= xEnd; x++) {
+        const d = evalDrop(x);
+        if (x === xStart) sctx.moveTo(x - hx, d);
+        else sctx.lineTo(x - hx, d);
+      }
+      sctx.stroke();
+      sctx.restore();
+    }
+
+    function drawShotCam(imgSrc, zoom, u, v, shX = 0, shY = 0) {
+      const bw = W * zoom, bh = H * zoom;
+      const x0 = clamp(W * 0.5 - u * bw + shX, W - bw, 0);
+      const y0 = clamp(H * 0.5 - v * bh + shY, H - bh, 0);
+      ctx.drawImage(imgSrc, x0, y0, bw, bh);
+      return (nu, nv) => ({ x: x0 + nu * bw, y: y0 + nv * bh });
+    }
+
+    function drawDustMotes(t, count = 24, col = '220, 235, 228', alpha = 0.28) {
+      ctx.save();
+      for (let i = 0; i < count; i++) {
+        const x = ((hash(i * 19.1) * W + t * (8 + (i % 4) * 4)) % (W + 40)) - 20;
+        const y = ((hash(i * 31.7) * H + Math.sin(t * 0.8 + i) * 28 - t * 6) % (H + 40) + H + 40) % (H + 40) - 20;
+        const r = 1.1 + (i % 3) * 0.7;
+        ctx.fillStyle = `rgba(${col}, ${alpha * (0.5 + 0.5 * Math.sin(t * 2.1 + i))})`;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function drawDriftMist(t, count = 5, baseY = 580, col = '120, 172, 182', alpha = 0.22) {
+      ctx.save();
+      for (let i = 0; i < count; i++) {
+        const fx = ((t * (16 + i * 5) + i * 290) % (W + 480)) - 240;
+        const fy = baseY + Math.sin(t * 0.55 + i * 1.4) * 24;
+        const g = ctx.createRadialGradient(fx, fy, 12, fx, fy, 250);
+        g.addColorStop(0, `rgba(${col}, ${alpha})`);
+        g.addColorStop(1, `rgba(${col}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.ellipse(fx, fy, 250, 82, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function drawVignette(darkness = 0.52) {
+      const vg = ctx.createRadialGradient(W * 0.5, H * 0.48, W * 0.24, W * 0.5, H * 0.5, W * 0.68);
+      vg.addColorStop(0, 'rgba(0,0,0,0)');
+      vg.addColorStop(1, `rgba(2, 5, 8, ${clamp(darkness, 0, 0.96)})`);
+      ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+    }
+
+    function drawEyeGlints(points, colorCore, colorOuter, radius, alpha) {
+      if (alpha <= 0.01) return;
+      points.forEach((pt) => {
+        const rg = ctx.createRadialGradient(pt.x, pt.y, 0.8, pt.x, pt.y, radius);
+        rg.addColorStop(0, `rgba(${colorCore}, ${alpha})`);
+        rg.addColorStop(0.32, `rgba(${colorOuter}, ${alpha * 0.68})`);
+        rg.addColorStop(1, `rgba(${colorOuter}, 0)`);
+        ctx.fillStyle = rg;
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+
+    // Helper: tilt a wall portrait frame on Shot 14 cleanly onto sctx
+    function drawTiltedFrame(srcImg, u0, v0, u1, v1, angleRad, wallCol = '#183734', maskMandorHead = false) {
+      if (Math.abs(angleRad) < 0.002) return;
+      const fx = u0 * W, fy = v0 * H, fw = (u1 - u0) * W, fh = (v1 - v0) * H;
+      const cx = fx + fw * 0.5, cy = fy + fh * 0.5;
+
+      // 1. Fill matched teal wall color behind the original frame footprint
+      sctx.save();
+      sctx.fillStyle = wallCol;
+      sctx.fillRect(fx + 3, fy + 3, fw - 6, fh - 6);
+      // 2. Drop shadow & rotated portrait
+      sctx.translate(cx, cy);
+      sctx.rotate(angleRad);
+      sctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      sctx.shadowBlur = 14;
+      sctx.shadowOffsetX = 4;
+      sctx.shadowOffsetY = 8;
+      sctx.drawImage(srcImg, fx, fy, fw, fh, -fw * 0.5, -fh * 0.5, fw, fh);
+      sctx.restore();
+
+      // 3. For center frame, keep Mandor's dark head & shoulders cleanly in the foreground
+      if (maskMandorHead) {
+        sctx.save();
+        sctx.beginPath();
+        // Mandor head ellipse + neck + upper shoulders silhouette in Shot 14
+        sctx.ellipse(0.501 * W, 0.280 * H, 36, 48, 0, 0, Math.PI * 2);
+        sctx.rect(0.435 * W, 0.328 * H, 0.132 * W, 0.12 * H);
+        sctx.clip();
+        sctx.drawImage(srcImg, 0, 0, W, H);
+        sctx.restore();
+      }
+    }
+
+    // Damped spring tilt angle after a wood-rattle trigger time
+    function calcFrameTilt(t, trigT, targetDeg) {
+      if (t < trigT) return 0;
+      const dt = t - trigT;
+      const settle = 1 - Math.exp(-dt * 6.5) * Math.cos(dt * 26.0);
+      return (targetDeg * Math.PI / 180) * clamp(settle, -0.35, 1.35);
+    }
+
+    window.renderAtTime = function(tRaw) {
+      const t = clamp(tRaw, 0, DUR);
+      const { amp, state, speaker } = getLipState(t);
+      const ibuSpeaking = speaker === 'ibu' || speaker === 'both';
+      const yonoSpeaking = speaker === 'yono' || speaker === 'both';
+      const mandorSpeaking = speaker === 'mandor' || speaker === 'both';
+
+      ctx.clearRect(0, 0, W, H);
+
+      // Subtle corner serif scene stamp (NO subtitles)
+      let stampTxt = '', stampA = 0;
+      const stampWin = (t0, t1, txt) => {
+        if (t >= t0 && t <= t1) {
+          stampTxt = txt;
+          stampA = smoothstep(t0, t0 + 0.6, t) * (1 - smoothstep(t1 - 0.8, t1, t));
+        }
+      };
+      stampWin(0.5, 4.4, 'Warung Pinggir Sawah...');
+      stampWin(CUES.mansion_cut + 0.3, CUES.mansion_cut + 4.2, 'Rumah Pak Joko...');
+      stampWin(CUES.teras_cut + 0.2, CUES.teras_cut + 3.6, 'Teras Rumah...');
+      stampWin(CUES.motor_cut + 0.2, CUES.motor_cut + 3.0, 'Malam Hari...');
+      stampWin(CUES.day4_cut + 0.2, CUES.day4_cut + 3.6, 'Hari Ke-4...');
+      stampWin(CUES.prayer_start + 0.2, CUES.prayer_start + 3.4, 'Tengah Malam...');
+      stampEl.textContent = stampTxt;
+      stampEl.style.opacity = stampA.toFixed(3);
+
+      // ================================================================
+      // SCENE 1A: Wide Establishing Warung Kopi Sore
+      // ================================================================
+      if (t < CUES.warung_mid_cut) {
+        const p = t / Math.max(CUES.warung_mid_cut, 0.1);
+        drawShotCam(imgS1, lerp(1.02, 1.12, easeInOut(p)), lerp(0.50, 0.44, p), 0.50);
+        drawDustMotes(t, 18, '255, 232, 170', 0.22);
+        drawVignette(0.32);
+      }
+
+      // ================================================================
+      // SCENE 1B: Inside Warung Dialogue + "Pak Joko" Shock!
+      // ================================================================
+      else if (t < CUES.mansion_cut) {
+        sctx.clearRect(0, 0, W, H);
+        sctx.drawImage(imgS2, 0, 0, W, H);
+        applyInSceneLipSync(imgS2, MOUTHS.ibuS2, state, ibuSpeaking);
+
+        const jokoT = CUES.joko_sting;
+        const shockPulse = smoothstep(jokoT - 0.04, jokoT + 0.08, t) * (1 - smoothstep(jokoT + 0.14, jokoT + 0.90, t));
+        const postJoko = smoothstep(jokoT, jokoT + 0.6, t);
+        const shX = shockPulse * Math.sin(t * 78.0) * 6.5;
+        const shY = shockPulse * Math.cos(t * 70.0) * 5.0;
+
+        let targetZ = 1.04, targetU = 0.50, targetV = 0.48;
+        if (postJoko > 0.2 && t < jokoT + 2.2) {
+          targetZ = lerp(1.06, 1.24, smoothstep(jokoT, jokoT + 1.4, t));
+          targetU = 0.34; targetV = 0.38;
+        } else if (ibuSpeaking) {
+          targetZ = 1.16; targetU = 0.37; targetV = 0.40;
+        } else if (yonoSpeaking) {
+          targetZ = 1.10; targetU = 0.54; targetV = 0.50;
+        }
+        const yonoBob = yonoSpeaking ? Math.sin(t * 10.0) * 1.4 * amp : 0;
+        drawShotCam(sceneBuf, targetZ, targetU, targetV, shX, shY + yonoBob);
+
+        if (postJoko > 0.02) {
+          ctx.fillStyle = `rgba(12, 24, 30, ${0.28 * postJoko})`;
+          ctx.fillRect(0, 0, W, H);
+        }
+        drawDustMotes(t, 16, '255, 228, 165', 0.18 * (1 - postJoko * 0.5));
+        drawVignette(lerp(0.36, 0.60, postJoko));
+      }
+
+      // ================================================================
+      // SCENE 2A: Rumah Pak Joko Exterior + Narrator N1
+      // ================================================================
+      else if (t < CUES.window_work_cut) {
+        const p = (t - CUES.mansion_cut) / Math.max(CUES.window_work_cut - CUES.mansion_cut, 0.1);
+        drawShotCam(imgS3, lerp(1.02, 1.18, easeInOut(p)), lerp(0.50, 0.48, p), lerp(0.52, 0.44, p));
+        drawDriftMist(t, 5, 560, '130, 175, 180', 0.22);
+        drawVignette(0.56);
+      }
+
+      // ================================================================
+      // SCENE 2B: Silent Suspense - Yono Painting Window & Shadow/Eyes!
+      // ================================================================
+      else if (t < CUES.baby_jumpscare) {
+        const p = (t - CUES.window_work_cut) / Math.max(CUES.baby_jumpscare - CUES.window_work_cut, 0.1);
+        const zoom = lerp(1.03, 1.26, easeInOut(p));
+        const mapBg = drawShotCam(imgS4, zoom, lerp(0.45, 0.58, easeInOut(p)), lerp(0.50, 0.41, p));
+
+        const shPass = smoothstep(0.22, 0.72, p) * (1 - smoothstep(0.75, 0.98, p));
+        if (shPass > 0.01) {
+          const sp = mapBg(lerp(0.68, 0.56, p), 0.24);
+          const sg = ctx.createRadialGradient(sp.x, sp.y, 12, sp.x, sp.y, 130);
+          sg.addColorStop(0, `rgba(2, 6, 8, ${0.72 * shPass})`);
+          sg.addColorStop(1, 'rgba(2, 6, 8, 0)');
+          ctx.fillStyle = sg; ctx.beginPath(); ctx.ellipse(sp.x, sp.y, 110, 145, 0, 0, Math.PI * 2); ctx.fill();
+        }
+
+        const eyePeek = smoothstep(0.60, 0.96, p);
+        if (eyePeek > 0.02) {
+          drawEyeGlints([mapBg(0.585, 0.265), mapBg(0.597, 0.264)], '255, 65, 65', '220, 15, 25', 11, 0.95 * eyePeek);
+        }
+
+        const hbPulse = 0.06 * Math.pow(Math.max(0, Math.sin(t * Math.PI * 2.9)), 4);
+        ctx.fillStyle = `rgba(3, 12, 16, ${0.18 + 0.14 * p + hbPulse})`;
+        ctx.fillRect(0, 0, W, H);
+        drawDustMotes(t, 28, '195, 225, 215', 0.26);
+        drawVignette(lerp(0.60, 0.82, p) + hbPulse);
+      }
+
+      // ================================================================
+      // SCENE 2C: HARD CUT JUMPSCARE - Red-Eyed Ghost Child on Stairs!
+      // ================================================================
+      else if (t < CUES.floor_cut) {
+        const p = (t - CUES.baby_jumpscare) / Math.max(CUES.floor_cut - CUES.baby_jumpscare, 0.1);
+        const crashHit = smoothstep(CUES.stool_crash - 0.03, CUES.stool_crash + 0.08, t);
+        const shAmp = lerp(11.0, 4.0, p) + crashHit * 18.0;
+        const shX = Math.sin(t * 88.0) * shAmp;
+        const shY = Math.cos(t * 79.0) * shAmp * 0.8;
+
+        const zoom = lerp(1.06, 1.56, easeInOut(p));
+        const mapBg = drawShotCam(imgS5, zoom, lerp(0.54, 0.595, p), lerp(0.42, 0.27, p), shX, shY);
+
+        const pulse = 0.78 + 0.22 * Math.sin(t * 28.0);
+        drawEyeGlints([mapBg(0.588, 0.248), mapBg(0.606, 0.238)], '255, 225, 215', '255, 32, 32', 14, 0.85 * pulse);
+
+        const initFlash = 1.0 - smoothstep(CUES.baby_jumpscare, CUES.baby_jumpscare + 0.16, t);
+        if (initFlash > 0.01) {
+          ctx.fillStyle = `rgba(215, 238, 245, ${0.42 * initFlash})`;
+          ctx.fillRect(0, 0, W, H);
+        }
+        drawVignette(0.76);
+      }
+
+      // ================================================================
+      // SCENE 2D: Yono Fallen on Floor + Mandor Helping (N2 Still, M1-M3)
+      // ================================================================
+      else if (t < CUES.teras_cut) {
+        sctx.clearRect(0, 0, W, H);
+        sctx.drawImage(imgS6, 0, 0, W, H);
+        applyInSceneLipSync(imgS6, MOUTHS.yonoS6, state, yonoSpeaking);
+        applyInSceneLipSync(imgS6, MOUTHS.mandorS6, state, mandorSpeaking);
+
+        const landJolt = 1.0 - smoothstep(CUES.floor_cut, CUES.floor_cut + 0.55, t);
+        const shX = landJolt * Math.sin(t * 74.0) * 9.0 + (yonoSpeaking ? Math.sin(t * 42.0) * 1.4 : 0);
+        const shY = landJolt * Math.cos(t * 66.0) * 7.0;
+
+        let targetZ = 1.04, targetU = 0.50, targetV = 0.52;
+        if (t < CUES.m1_start) {
+          const np = (t - CUES.floor_cut) / Math.max(CUES.m1_start - CUES.floor_cut, 0.1);
+          targetZ = lerp(1.02, 1.14, easeInOut(np));
+          targetU = lerp(0.46, 0.52, np);
+          targetV = lerp(0.54, 0.56, np);
+        } else if (mandorSpeaking) {
+          targetZ = 1.24; targetU = 0.62; targetV = 0.44;
+        } else {
+          targetZ = 1.34; targetU = 0.44; targetV = 0.68;
+        }
+
+        drawShotCam(sceneBuf, targetZ, targetU, targetV, shX, shY);
+        const hbPulse6 = 0.07 * Math.pow(Math.max(0, Math.sin(t * Math.PI * 3.1)), 4);
+        ctx.fillStyle = `rgba(4, 12, 18, ${0.20 + hbPulse6})`;
+        ctx.fillRect(0, 0, W, H);
+        drawDustMotes(t, 20, '190, 220, 210', 0.20);
+        drawVignette(0.76 + hbPulse6);
+      }
+
+      // ================================================================
+      // SCENE 3: Porch Steps Confession (Shot / Reverse-Shot M4, M5, M6, N3)
+      // ================================================================
+      else if (t < CUES.motor_cut) {
+        const useS9 = (t >= CUES.m4_start + 1.55 && t < CUES.m5_start - 0.15)
+                   || (t >= CUES.m6_start && t < CUES.m6_end - 2.25);
+        const useS8 = (t >= CUES.m5_start && t < CUES.m5_start + 5.7)
+                   || (t >= CUES.m5_start + 7.3 && t < CUES.m6_start - 0.15);
+
+        sctx.clearRect(0, 0, W, H);
+        if (useS8) {
+          sctx.drawImage(imgS8, 0, 0, W, H);
+          applyInSceneLipSync(imgS8, MOUTHS.yonoS8, state, yonoSpeaking);
+          const p = (t - CUES.m5_start) / Math.max(CUES.m5_end - CUES.m5_start, 0.1);
+          const giggleTremor = smoothstep(CUES.m5_start + 3.0, CUES.m5_start + 3.3, t)
+                             * (1 - smoothstep(CUES.m5_start + 4.4, CUES.m5_start + 5.0, t));
+          const shX = (yonoSpeaking ? Math.sin(t * 36.0) * 1.1 : 0) + giggleTremor * Math.sin(t * 72.0) * 3.8;
+          const shY = giggleTremor * Math.cos(t * 64.0) * 2.5;
+          drawShotCam(sceneBuf, lerp(1.03, 1.14, easeInOut(p)), lerp(0.53, 0.56, p), lerp(0.49, 0.47, p), shX, shY);
+          if (giggleTremor > 0.02) {
+            ctx.fillStyle = `rgba(38, 6, 10, ${0.14 * giggleTremor})`;
+            ctx.fillRect(0, 0, W, H);
+          }
+          drawVignette(0.64 + giggleTremor * 0.14);
+        } else if (useS9) {
+          sctx.drawImage(imgS9, 0, 0, W, H);
+          applyInSceneLipSync(imgS9, MOUTHS.mandorS9, state, mandorSpeaking);
+          const p = t < CUES.m5_start
+            ? (t - CUES.m4_start) / Math.max(CUES.m4_end - CUES.m4_start, 0.1)
+            : (t - CUES.m6_start) / Math.max(CUES.m6_end - CUES.m6_start, 0.1);
+          drawShotCam(sceneBuf, lerp(1.02, 1.11, easeInOut(p)), lerp(0.50, 0.49, p), lerp(0.47, 0.45, p));
+          drawVignette(0.58);
+        } else {
+          // 2-shot Teras (establishing M4 start, Yono reaction beat, M6 tail, N3 silent narrator!)
+          sctx.drawImage(imgS7, 0, 0, W, H);
+          applyInSceneLipSync(imgS7, MOUTHS.yonoS7, state, yonoSpeaking);
+          applyInSceneLipSync(imgS7, MOUTHS.mandorS7, state, mandorSpeaking);
+          let z = 1.04, u = 0.50, v = 0.48;
+          if (t >= CUES.n3_start - 0.3) {
+            const np = (t - CUES.n3_start) / Math.max(CUES.motor_cut - CUES.n3_start, 0.1);
+            z = lerp(1.12, 1.01, easeInOut(np));
+            u = lerp(0.47, 0.50, np);
+            v = lerp(0.46, 0.50, np);
+          } else {
+            const p = (t - CUES.teras_cut) / Math.max(CUES.n3_start - CUES.teras_cut, 0.1);
+            z = lerp(1.02, 1.10, easeInOut(p));
+          }
+          drawShotCam(sceneBuf, z, u, v);
+          const dusk = smoothstep(CUES.n3_start - 0.5, CUES.motor_cut, t);
+          if (dusk > 0.01) {
+            ctx.fillStyle = `rgba(6, 16, 26, ${0.38 * dusk})`;
+            ctx.fillRect(0, 0, W, H);
+          }
+          drawVignette(lerp(0.52, 0.74, dusk));
+        }
+        drawDustMotes(t, 16, '215, 225, 210', 0.18);
+      }
+
+      // ================================================================
+      // SCENE 4: Night Motorbike & Gate Ghost (Silent Horror + N4)
+      // ================================================================
+      else if (t < CUES.day4_cut) {
+        const onGate = (t >= CUES.gate_jumpscare && t < CUES.motor_shock)
+                    || (t >= CUES.gate_zoom && t < CUES.motor_flee)
+                    || (t >= CUES.gate_empty);
+        if (!onGate) {
+          // Shot 10: Motorbike in misty yard
+          const isFlee = t >= CUES.motor_flee;
+          const isShock = t >= CUES.motor_shock && !isFlee;
+          let z = 1.04, u = 0.52, v = 0.50, vib = 1.5;
+          if (isFlee) {
+            const fp = (t - CUES.motor_flee) / Math.max(CUES.gate_empty - CUES.motor_flee, 0.1);
+            z = lerp(1.18, 1.04, fp); u = lerp(0.54, 0.42, fp); v = 0.48; vib = 4.6;
+          } else if (isShock) {
+            const sp = (t - CUES.motor_shock) / Math.max(CUES.gate_zoom - CUES.motor_shock, 0.1);
+            z = lerp(1.36, 1.48, easeInOut(sp)); u = 0.57; v = 0.30; vib = 2.6;
+          } else {
+            const mp = (t - CUES.motor_cut) / Math.max(CUES.gate_jumpscare - CUES.motor_cut, 0.1);
+            z = lerp(1.02, 1.15, easeInOut(mp)); u = lerp(0.54, 0.46, mp); v = 0.50; vib = 1.8;
+          }
+          const shX = Math.sin(t * 58.0) * vib * 0.7;
+          const shY = Math.cos(t * 72.0) * vib;
+          const mapBg = drawShotCam(imgS10, z, u, v, shX, shY);
+
+          // Flickering warm motorbike headlight bloom (at u=0.479, v=0.514)
+          const hl = mapBg(0.479, 0.514);
+          const flk = 0.86 + 0.14 * Math.sin(t * 41.0);
+          const hg = ctx.createRadialGradient(hl.x, hl.y, 4, hl.x, hl.y, 92 * z);
+          hg.addColorStop(0, `rgba(255, 238, 185, ${0.42 * flk})`);
+          hg.addColorStop(0.45, `rgba(255, 196, 110, ${0.16 * flk})`);
+          hg.addColorStop(1, 'rgba(255, 180, 90, 0)');
+          ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(hl.x, hl.y, 92 * z, 0, Math.PI * 2); ctx.fill();
+
+          drawDriftMist(t, 5, 580, '115, 165, 178', 0.24);
+          drawVignette(0.68);
+        } else {
+          // Shot 11: Pale ghostly woman at open iron gate under crescent moon
+          let z = 1.06, u = 0.505, v = 0.46, shAmp = 0;
+          if (t < CUES.motor_shock) {
+            const gp = (t - CUES.gate_jumpscare) / Math.max(CUES.motor_shock - CUES.gate_jumpscare, 0.1);
+            z = lerp(1.06, 1.38, easeInOut(gp));
+            v = lerp(0.48, 0.40, gp);
+            shAmp = lerp(12.0, 2.2, gp);
+          } else if (t < CUES.motor_flee) {
+            const zp = (t - CUES.gate_zoom) / Math.max(CUES.motor_flee - CUES.gate_zoom, 0.1);
+            z = lerp(1.42, 1.66, easeInOut(zp));
+            u = 0.506; v = 0.375; shAmp = 2.8;
+          } else {
+            // N4 haunting narrator slow drift pull-back (all mouths STILL)
+            const np = (t - CUES.gate_empty) / Math.max(CUES.day4_cut - CUES.gate_empty, 0.1);
+            z = lerp(1.24, 1.02, easeInOut(np));
+            u = 0.505; v = lerp(0.42, 0.48, np); shAmp = 0.6;
+          }
+          const shX = Math.sin(t * 86.0) * shAmp;
+          const shY = Math.cos(t * 74.0) * shAmp * 0.8;
+          const mapBg = drawShotCam(imgS11, z, u, v, shX, shY);
+
+          // Faint chilling ghostly eye glints (calibrated on S11 grid: u=0.500 & 0.511, v=0.365)
+          const ep = 0.55 + 0.35 * Math.sin(t * 14.0);
+          drawEyeGlints([mapBg(0.500, 0.365), mapBg(0.511, 0.365)], '235, 255, 255', '120, 220, 230', 8, 0.62 * ep);
+
+          // Initial jumpscare flash
+          const gFlash = 1.0 - smoothstep(CUES.gate_jumpscare, CUES.gate_jumpscare + 0.18, t);
+          if (gFlash > 0.01) {
+            ctx.fillStyle = `rgba(205, 240, 250, ${0.46 * gFlash})`;
+            ctx.fillRect(0, 0, W, H);
+          }
+          drawDriftMist(t, 6, 610, '125, 180, 192', 0.28);
+          drawVignette(0.76);
+        }
+      }
+
+      // ================================================================
+      // SCENE 5A: Hari Ke-4 Spray Painting Door (M7 Mandor Lip-Sync!)
+      // ================================================================
+      else if (t < CUES.n5_cut) {
+        sctx.clearRect(0, 0, W, H);
+        sctx.drawImage(imgS12, 0, 0, W, H);
+        applyInSceneLipSync(imgS12, MOUTHS.mandorS12, state, mandorSpeaking);
+
+        const p = (t - CUES.day4_cut) / Math.max(CUES.n5_cut - CUES.day4_cut, 0.1);
+        const dt = t - CUES.day4_cut;
+        // Subtle compressor floor vibration
+        const compVib = Math.sin(t * 62.0) * 0.6;
+        const z = mandorSpeaking ? lerp(1.08, 1.24, smoothstep(CUES.m7_start, CUES.m7_end, t)) : lerp(1.02, 1.09, easeInOut(p));
+        const u = mandorSpeaking ? lerp(0.52, 0.58, smoothstep(CUES.m7_start, CUES.m7_end, t)) : 0.49;
+        const v = mandorSpeaking ? 0.36 : 0.48;
+        const mapBg = drawShotCam(sceneBuf, z, u, v, 0, compVib);
+
+        // Animated translucent varnish spray mist synced to the 3 audio hiss bursts!
+        const sprayBursts = [[0.45, 1.40], [1.75, 2.45], [4.60, 5.45]];
+        let sprayOn = 0;
+        for (const [b0, b1] of sprayBursts) {
+          if (dt >= b0 && dt <= b1) {
+            sprayOn = Math.max(sprayOn, smoothstep(b0, b0 + 0.08, dt) * (1 - smoothstep(b1 - 0.12, b1, dt)));
+          }
+        }
+        if (sprayOn > 0.01) {
+          const nz = mapBg(0.479, 0.502);
+          ctx.save();
+          for (let i = 0; i < 22; i++) {
+            const prog = ((dt * 3.6 + hash(i * 13.7)) % 1.0);
+            const spread = (hash(i * 29.3) - 0.5) * 46 * prog;
+            const px = nz.x - prog * 155 * z;
+            const py = nz.y + spread * z - prog * 12;
+            const rad = (5 + prog * 18) * z;
+            const sg = ctx.createRadialGradient(px, py, 1, px, py, rad);
+            sg.addColorStop(0, `rgba(218, 224, 210, ${0.24 * sprayOn * (1 - prog * 0.7)})`);
+            sg.addColorStop(1, 'rgba(200, 210, 195, 0)');
+            ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.fill();
+          }
+          ctx.restore();
+        }
+        drawDustMotes(t, 24, '230, 232, 210', 0.24);
+        drawVignette(0.56);
+      }
+
+      // ================================================================
+      // SCENE 5B: Narrator N5 Horror Montage ("Teror semakin sering...")
+      // ================================================================
+      else if (t < CUES.night_teras) {
+        const durN5 = Math.max(CUES.night_teras - CUES.n5_cut, 0.1);
+        const p = (t - CUES.n5_cut) / durN5;
+        if (p < 0.34) {
+          const sp = p / 0.34;
+          drawShotCam(imgS3, lerp(1.06, 1.24, easeInOut(sp)), lerp(0.50, 0.52, sp), lerp(0.48, 0.40, sp));
+          ctx.fillStyle = 'rgba(4, 14, 22, 0.34)'; ctx.fillRect(0, 0, W, H);
+          drawDriftMist(t, 5, 570, '120, 172, 180', 0.25);
+        } else if (p < 0.70) {
+          const sp = (p - 0.34) / 0.36;
+          const mapBg = drawShotCam(imgS4, lerp(1.12, 1.32, easeInOut(sp)), lerp(0.48, 0.60, sp), lerp(0.46, 0.36, sp));
+          // Eerie shadow sweeping across staircase synced with child giggle at N5 + 3.5s
+          const shP = smoothstep(0.15, 0.85, sp);
+          const pt = mapBg(lerp(0.68, 0.52, shP), 0.26);
+          const sg = ctx.createRadialGradient(pt.x, pt.y, 10, pt.x, pt.y, 140);
+          sg.addColorStop(0, 'rgba(2, 6, 8, 0.72)');
+          sg.addColorStop(1, 'rgba(2, 6, 8, 0)');
+          ctx.fillStyle = sg; ctx.beginPath(); ctx.ellipse(pt.x, pt.y, 115, 150, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = 'rgba(3, 12, 18, 0.36)'; ctx.fillRect(0, 0, W, H);
+        } else {
+          const sp = (p - 0.70) / 0.30;
+          drawShotCam(imgS11, lerp(1.02, 1.18, easeInOut(sp)), 0.505, lerp(0.50, 0.44, sp));
+          drawDriftMist(t, 6, 600, '118, 175, 188', 0.28);
+        }
+        drawDustMotes(t, 22, '185, 220, 215', 0.22);
+        drawVignette(0.76);
+      }
+
+      // ================================================================
+      // SCENE 5C: Night Porch -> Rusty Swing Ghost -> M8/M9 -> Thunderbolt!
+      // ================================================================
+      else if (t < CUES.prayer_start) {
+        if (t < CUES.swing_reveal) {
+          // Darkened night porch listening to rusty swing creaking offscreen
+          const p = (t - CUES.night_teras) / Math.max(CUES.swing_reveal - CUES.night_teras, 0.1);
+          drawShotCam(imgS7, lerp(1.04, 1.18, easeInOut(p)), lerp(0.45, 0.58, p), 0.44);
+          ctx.fillStyle = 'rgba(4, 15, 26, 0.54)'; ctx.fillRect(0, 0, W, H);
+          drawDriftMist(t, 4, 600, '100, 150, 175', 0.22);
+          drawVignette(0.76);
+        } else if (t >= CUES.m8_start && t < CUES.m8_end + 0.12) {
+          // M8: Yono whispering terrified in moonlight
+          sctx.clearRect(0, 0, W, H);
+          sctx.drawImage(imgS8, 0, 0, W, H);
+          applyInSceneLipSync(imgS8, MOUTHS.yonoS8, state, yonoSpeaking);
+          const p = (t - CUES.m8_start) / Math.max(CUES.m8_end - CUES.m8_start, 0.1);
+          drawShotCam(sceneBuf, lerp(1.08, 1.18, p), 0.56, 0.48, Math.sin(t * 38.0) * 1.3, 0);
+          ctx.fillStyle = 'rgba(6, 18, 30, 0.44)'; ctx.fillRect(0, 0, W, H);
+          drawVignette(0.74);
+        } else if (t >= CUES.m9_start && t < CUES.thunder_swing) {
+          // M9: Mandor grimly answering "Iya... saya lihat."
+          sctx.clearRect(0, 0, W, H);
+          sctx.drawImage(imgS9, 0, 0, W, H);
+          applyInSceneLipSync(imgS9, MOUTHS.mandorS9, state, mandorSpeaking);
+          const p = (t - CUES.m9_start) / Math.max(CUES.thunder_swing - CUES.m9_start, 0.1);
+          drawShotCam(sceneBuf, lerp(1.06, 1.16, p), 0.50, 0.46);
+          ctx.fillStyle = 'rgba(6, 18, 30, 0.44)'; ctx.fillRect(0, 0, W, H);
+          drawVignette(0.74);
+        } else {
+          // Shot 13: Ghost woman on rusty moonlit swing (reveal + final thunderbolt strike!)
+          const isThunder = t >= CUES.thunder_swing;
+          const p = (t - CUES.swing_reveal) / Math.max(CUES.prayer_start - CUES.swing_reveal, 0.1);
+          // Subtle chilling swing-rhythm camera sway
+          const swayX = Math.sin(t * 2.15) * 8.0;
+          const thHit = isThunder ? (1 - smoothstep(CUES.thunder_swing, CUES.thunder_swing + 0.65, t)) : 0;
+          const shX = swayX + thHit * Math.sin(t * 92.0) * 15.0;
+          const shY = thHit * Math.cos(t * 84.0) * 12.0;
+
+          const z = isThunder ? 1.36 : lerp(1.04, 1.28, easeInOut(p));
+          const mapBg = drawShotCam(imgS13, z, lerp(0.56, 0.62, p), lerp(0.50, 0.42, p), shX, shY);
+
+          // Eerie pale eye glints on swing ghost (calibrated: u=0.614 & 0.625, v=0.330)
+          const gp = 0.65 + 0.35 * Math.sin(t * 16.0);
+          drawEyeGlints([mapBg(0.614, 0.330), mapBg(0.625, 0.330)], '235, 255, 255', '120, 215, 230', 8, 0.62 * gp);
+
+          // Double lightning strobe right on thunder_swing!
+          if (isThunder) {
+            const dt = t - CUES.thunder_swing;
+            const strobe = (dt < 0.14 ? (1 - dt / 0.14) * 0.88 : 0)
+                         + (dt >= 0.22 && dt < 0.42 ? (1 - (dt - 0.22) / 0.20) * 0.65 : 0);
+            if (strobe > 0.01) {
+              ctx.fillStyle = `rgba(220, 244, 255, ${clamp(strobe, 0, 0.92)})`;
+              ctx.fillRect(0, 0, W, H);
+            }
+            const slamBlack = smoothstep(CUES.prayer_start - 0.32, CUES.prayer_start - 0.04, t);
+            if (slamBlack > 0.01) {
+              ctx.fillStyle = `rgba(2, 4, 6, ${slamBlack})`;
+              ctx.fillRect(0, 0, W, H);
+            }
+          }
+          drawDriftMist(t, 5, 620, '115, 175, 192', 0.26);
+          drawVignette(0.76);
+        }
+      }
+
+      // ================================================================
+      // SCENE 6: Midnight Prayer -> 3 Crooked Frames -> 3-Ghost Climax!
+      // ================================================================
+      else {
+        if (t < CUES.climax_ghosts) {
+          // Shot 14: Mandor praying facing 3 antique frames rattling crooked one by one!
+          sctx.clearRect(0, 0, W, H);
+          sctx.drawImage(imgS14, 0, 0, W, H);
+
+          const a1 = calcFrameTilt(t, CUES.frame1_tilt, -11.5);
+          const a2 = calcFrameTilt(t, CUES.frame2_tilt, 7.8);
+          const a3 = calcFrameTilt(t, CUES.frame3_tilt, -13.0);
+
+          drawTiltedFrame(imgS14, 0.302, 0.130, 0.422, 0.382, a1, '#142d2a', false);
+          drawTiltedFrame(imgS14, 0.440, 0.130, 0.558, 0.382, a2, '#1b3e3a', true);
+          drawTiltedFrame(imgS14, 0.580, 0.130, 0.698, 0.382, a3, '#1c3a37', false);
+
+          // Micro screen jolt on each frame rattle!
+          let jolt = 0;
+          for (const ft of [CUES.frame1_tilt, CUES.frame2_tilt, CUES.frame3_tilt]) {
+            if (t >= ft && t < ft + 0.42) jolt = Math.max(jolt, (1 - (t - ft) / 0.42) * 7.5);
+          }
+          const shX = Math.sin(t * 84.0) * jolt;
+          const shY = Math.cos(t * 76.0) * jolt * 0.7;
+
+          const p = (t - CUES.prayer_start) / Math.max(CUES.climax_ghosts - CUES.prayer_start, 0.1);
+          drawShotCam(sceneBuf, lerp(1.02, 1.26, easeInOut(p)), 0.50, lerp(0.46, 0.34, p), shX, shY);
+
+          const hbPulse = 0.09 * Math.pow(Math.max(0, Math.sin(t * Math.PI * (2.9 + p * 1.4))), 4);
+          ctx.fillStyle = `rgba(3, 14, 18, ${0.14 + 0.14 * p + hbPulse})`;
+          ctx.fillRect(0, 0, W, H);
+          drawDustMotes(t, 28, '180, 232, 224', 0.26);
+          drawVignette(lerp(0.64, 0.86, p) + hbPulse);
+        }
+
+        // Climax 3 Ghosts + Alternating Mandor Desperate Prayer (M10)
+        else if (t < CUES.banish_slam) {
+          const showDoaCU = (t >= CUES.m10_start && t < CUES.m10_start + 2.25)
+                         || (t >= CUES.m10_start + 3.55 && t < CUES.m10_end + 0.08);
+          if (showDoaCU) {
+            sctx.clearRect(0, 0, W, H);
+            sctx.drawImage(imgS16, 0, 0, W, H);
+            applyInSceneLipSync(imgS16, MOUTHS.mandorS16, state, mandorSpeaking);
+
+            const isFinalPush = t >= CUES.m10_start + 3.55;
+            const p = isFinalPush
+              ? (t - (CUES.m10_start + 3.55)) / Math.max(CUES.m10_end - (CUES.m10_start + 3.55), 0.1)
+              : (t - CUES.m10_start) / 2.25;
+            const z = isFinalPush ? lerp(1.16, 1.32, easeInOut(p)) : lerp(1.04, 1.15, easeInOut(p));
+            const shAmp = isFinalPush ? 2.6 : 1.5;
+            drawShotCam(sceneBuf, z, 0.46, 0.34, Math.sin(t * 54.0) * shAmp, Math.cos(t * 48.0) * shAmp * 0.7);
+
+            // Tense strobe lightning edge flicker during desperate prayer climax
+            const pulse = 0.08 * Math.pow(Math.max(0, Math.sin(t * Math.PI * 4.2)), 4);
+            ctx.fillStyle = `rgba(180, 225, 240, ${pulse * 0.45})`;
+            ctx.fillRect(0, 0, W, H);
+            drawVignette(0.76 + pulse);
+          } else {
+            // Shot 15: MASSIVE 3-GHOST REVEAL!
+            const isReveal = t < CUES.m10_start;
+            const isPreVanish = t >= CUES.m10_end;
+            let z = 1.05, u = 0.48, v = 0.48, shAmp = 3.0;
+            if (isReveal) {
+              const rp = (t - CUES.climax_ghosts) / Math.max(CUES.m10_start - CUES.climax_ghosts, 0.1);
+              z = lerp(1.06, 1.28, easeInOut(rp));
+              u = lerp(0.50, 0.42, rp);
+              v = lerp(0.48, 0.42, rp);
+              shAmp = lerp(16.0, 2.8, rp);
+            } else if (isPreVanish) {
+              z = 1.24; u = 0.44; v = 0.44; shAmp = 8.5;
+            } else {
+              // Mid-prayer terrifying cutaway zoomed tighter on the 3 ghosts!
+              const mp = (t - (CUES.m10_start + 2.25)) / 1.30;
+              z = lerp(1.30, 1.46, easeInOut(mp));
+              u = 0.38; v = 0.36; shAmp = 4.2;
+            }
+            const mapBg = drawShotCam(imgS15, z, u, v, Math.sin(t * 88.0) * shAmp, Math.cos(t * 79.0) * shAmp * 0.8);
+
+            // Pixel-exact delicate ghostly eye glints on the 3 ghosts (calibrated from s15_ghost_eyes_grid)
+            const ep = 0.65 + 0.35 * Math.sin(t * 22.0);
+            drawEyeGlints(
+              [
+                mapBg(0.295, 0.358), mapBg(0.308, 0.358), // Ghost boy pointing
+                mapBg(0.409, 0.156), mapBg(0.427, 0.156), // Tall ghost woman
+                mapBg(0.495, 0.368), mapBg(0.511, 0.368), // Ghost girl
+              ],
+              '240, 255, 255', '130, 215, 225', 5.5, 0.36 * ep
+            );
+
+            // Climax shock flash right on 3-ghost reveal!
+            const cFlash = 1.0 - smoothstep(CUES.climax_ghosts, CUES.climax_ghosts + 0.22, t);
+            if (cFlash > 0.01) {
+              ctx.fillStyle = `rgba(215, 244, 255, ${0.58 * cFlash})`;
+              ctx.fillRect(0, 0, W, H);
+            }
+            drawDriftMist(t, 4, 650, '105, 165, 175', 0.09);
+            drawVignette(0.78);
+          }
+        }
+
+        // Final Banish Thunderbolt -> Silent Empty Room with 3 Crooked Frames -> Fade to Black
+        else {
+          sctx.clearRect(0, 0, W, H);
+          sctx.drawImage(imgS14, 0, 0, W, H);
+          // Leave all 3 portrait frames eerily crooked on the silent wall!
+          drawTiltedFrame(imgS14, 0.302, 0.130, 0.422, 0.382, -11.5 * Math.PI / 180, '#142d2a', false);
+          drawTiltedFrame(imgS14, 0.440, 0.130, 0.558, 0.382, 7.8 * Math.PI / 180, '#1b3e3a', true);
+          drawTiltedFrame(imgS14, 0.580, 0.130, 0.698, 0.382, -13.0 * Math.PI / 180, '#1c3a37', false);
+
+          const bp = (t - CUES.banish_slam) / Math.max(DUR - CUES.banish_slam, 0.1);
+          const bShock = 1 - smoothstep(CUES.banish_slam, CUES.banish_slam + 0.55, t);
+          drawShotCam(
+            sceneBuf,
+            lerp(1.22, 1.03, easeInOut(bp)),
+            0.50,
+            lerp(0.32, 0.44, bp),
+            Math.sin(t * 82.0) * bShock * 12.0,
+            Math.cos(t * 74.0) * bShock * 9.0
+          );
+
+          // Blinding banish flash fading cleanly into cold silence
+          const dt = t - CUES.banish_slam;
+          const bFlash = (dt < 0.24 ? (1 - dt / 0.24) * 0.94 : 0)
+                       + (dt >= 0.30 && dt < 0.52 ? (1 - (dt - 0.30) / 0.22) * 0.48 : 0);
+          if (bFlash > 0.01) {
+            ctx.fillStyle = `rgba(235, 248, 255, ${clamp(bFlash, 0, 0.96)})`;
+            ctx.fillRect(0, 0, W, H);
+          }
+          drawDustMotes(t, 24, '175, 225, 220', 0.24);
+          drawVignette(lerp(0.70, 0.88, bp));
+        }
+      }
+
+      // Clean opening & closing fade curtain
+      const fadeA = Math.max(1.0 - smoothstep(0.0, 0.75, t), smoothstep(DUR - 2.4, DUR, t));
+      fadeEl.style.opacity = fadeA.toFixed(3);
+    };
+
+    window.SCENE_DURATION = DUR;
+    window.SCENE_READY = true;
+    window.renderAtTime(0);
+  </script>
+</body>
+</html>

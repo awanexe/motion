@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" href="data:," />
+  <title>Animasi Horor 2D - Cinema Engine</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #040608;
+    }
+    #stage { position: relative; overflow: hidden; background: #040608; }
+    canvas#main-canvas { position: absolute; inset: 0; display: block; }
+
+    /* Petromaks-style subtle lower-left serif scene stamp */
+    #scene-stamp {
+      pointer-events: none; position: absolute; left: 36px; bottom: 34px;
+      font-family: 'Georgia', 'Times New Roman', serif;
+      font-style: italic; font-size: 26px; font-weight: 700;
+      color: #f0e8d8;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.96), 0 0 18px rgba(0, 0, 0, 0.9);
+      letter-spacing: 0.02em;
+      opacity: 0;
+    }
+
+    /* Optional zero-box cinema horror subtitle (hidden when subtitles.enabled === false) */
+    #subtitle-bar {
+      pointer-events: none; position: absolute; left: 6%; right: 6%; bottom: 52px;
+      text-align: center;
+      font-family: 'Georgia', 'Times New Roman', serif;
+      font-size: 28px; font-weight: 700; line-height: 1.32;
+      color: rgba(244, 238, 224, 0.94);
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.98), 0 0 16px rgba(0, 0, 0, 0.95), 0 0 3px #000;
+      opacity: 0;
+    }
+    #subtitle-bar .w-active { color: #f6c77a; }
+    #fade-curtain { pointer-events: none; position: absolute; inset: 0; background: #020305; opacity: 0; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="main-canvas"></canvas>
+    <div id="scene-stamp"></div>
+    <div id="subtitle-bar"></div>
+    <div id="fade-curtain"></div>
+  </div>
+
+  <script type="module">
+    const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const smoothstep = (e0, e1, x) => {
+      const u = clamp((x - e0) / Math.max(e1 - e0, 1e-6), 0, 1);
+      return u * u * (3 - 2 * u);
+    };
+    const easeInOut = (u) => {
+      const t = clamp(u, 0, 1);
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    };
+    const hash = (n) => {
+      const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    };
+
+    const [timeline, lipsync, subtitles] = await Promise.all([
+      fetch('./timeline.json').then(r => r.json()),
+      fetch('./lipsync.json').then(r => r.json()),
+      fetch('./subtitles.json').then(r => r.ok ? r.json() : { enabled: false, cues: [] }).catch(() => ({ enabled: false, cues: [] })),
+    ]);
+
+    const W = timeline.width || 1280;
+    const H = timeline.height || 720;
+    const IS_PORTRAIT = H > W;
+    const DUR = timeline.duration;
+    const CUES = timeline.cues || {};
+
+    const stageEl = document.getElementById('stage');
+    const canvas = document.getElementById('main-canvas');
+    const stampEl = document.getElementById('scene-stamp');
+    const subEl = document.getElementById('subtitle-bar');
+    const fadeEl = document.getElementById('fade-curtain');
+
+    stageEl.style.width = W + 'px';
+    stageEl.style.height = H + 'px';
+    canvas.width = W;
+    canvas.height = H;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    if (IS_PORTRAIT) {
+      stampEl.style.left = '28px';
+      stampEl.style.bottom = subtitles.enabled ? '168px' : '48px';
+      stampEl.style.fontSize = '24px';
+      subEl.style.bottom = '112px';
+      subEl.style.fontSize = '30px';
+    } else if (subtitles.enabled) {
+      stampEl.style.bottom = '96px';
+    }
+
+    const ctx = canvas.getContext('2d');
+    const sceneBuf = document.createElement('canvas');
+    sceneBuf.width = W; sceneBuf.height = H;
+    const sctx = sceneBuf.getContext('2d');
+
+    const patchBuf = document.createElement('canvas');
+    patchBuf.width = 240; patchBuf.height = 240;
+    const pctx = patchBuf.getContext('2d');
+
+    window.DEBUG_LIP_STATE = null;
+
+    const loadImg = (src) => new Promise((res, rej) => {
+      const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src;
+    });
+
+    // =========================================================================
+    // [AGENT: GANTI DAFTAR ASET SHOT DI SINI]
+    // =========================================================================
+    const SHOTS = {
+      s1: await loadImg('./assets/shot01.jpg'),
+    };
+
+    // =========================================================================
+    // [AGENT: ISI KOORDINAT BIBIR HASIL KALIBRASI UV 0.01 DI SINI]
+    // =========================================================================
+    const MOUTHS = {
+      // contohCU: {
+      //   cx: 0.50 * W, cy: 0.48 * H, angle: 0.0,
+      //   halfW: 36.0, chinH: 56.0,
+      //   drops: [0, 4.0, 8.5, 13.5],
+      //   wScales: [1.0, 0.78, 0.90, 0.98],
+      //   cavTop: '#120707', cavBot: '#2e1313', teeth: true, teethMin: 10.5,
+      // },
+    };
+
+    // Stepped 10fps comic lip-sync state (IRONCLAD: narrator ALWAYS returns state 0!)
+    function getLipState(t) {
+      if (window.DEBUG_LIP_STATE) {
+        return {
+          amp: window.DEBUG_LIP_STATE.amp ?? 0.5,
+          state: window.DEBUG_LIP_STATE.state ?? 0,
+          speaker: window.DEBUG_LIP_STATE.speaker ?? 'both',
+        };
+      }
+      const fps = lipsync.fps || 30;
+      const fCur = clamp(Math.floor(t * fps), 0, lipsync.frames - 1);
+      const speaker = lipsync.speaker[fCur] || 'none';
+      if (speaker === 'none' || speaker === 'narrator') {
+        return { amp: 0, state: 0, speaker };
+      }
+      const stepFrame = Math.floor(t * 10) * Math.round(fps / 10) + 1;
+      const f = clamp(stepFrame, 0, lipsync.frames - 1);
+      let sum = 0;
+      for (let d = -1; d <= 1; d++) sum += lipsync.amp[clamp(f + d, 0, lipsync.frames - 1)] || 0;
+      const avg = sum / 3;
+      let state = 0;
+      if (avg >= 0.70) state = 3;
+      else if (avg >= 0.38) state = 2;
+      else if (avg >= 0.14) state = 1;
+      return { amp: avg, state, speaker };
+    }
+
+    // Universal rotated in-scene anatomical lower-jaw lip-sync directly on full artwork
+    function applyInSceneLipSync(srcImg, cfg, lipState, isSpeaking) {
+      if (!cfg || !isSpeaking || lipState === 0) return;
+      const st = clamp(lipState, 0, 3);
+      const drop = cfg.drops[st] || 0;
+      if (drop < 0.5) return;
+
+      const pw = patchBuf.width, ph = patchBuf.height;
+      const hx = pw * 0.5, hy = ph * 0.5;
+
+      pctx.save();
+      pctx.clearRect(0, 0, pw, ph);
+      pctx.translate(hx, hy);
+      pctx.rotate(-cfg.angle);
+      pctx.drawImage(srcImg, -cfg.cx, -cfg.cy, W, H);
+      pctx.restore();
+
+      const hwFull = cfg.halfW;
+      const hwAct = hwFull * (cfg.wScales[st] || 1.0);
+      const xStart = Math.floor(hx - hwFull);
+      const xEnd = Math.ceil(hx + hwFull);
+
+      const evalDrop = (x) => {
+        const s = (x - hx) / Math.max(hwAct, 2);
+        if (Math.abs(s) >= 1) return 0;
+        return drop * Math.pow(Math.cos(s * Math.PI * 0.5), 1.35);
+      };
+
+      sctx.save();
+      sctx.translate(cfg.cx, cfg.cy);
+      sctx.rotate(cfg.angle);
+
+      sctx.beginPath();
+      sctx.moveTo(-hwFull, 0);
+      sctx.lineTo(hwFull, 0);
+      for (let x = xEnd; x >= xStart; x--) {
+        sctx.lineTo(x - hx, evalDrop(x) + 1.2);
+      }
+      sctx.closePath();
+
+      sctx.save();
+      sctx.clip();
+      const cg = sctx.createLinearGradient(0, 0, 0, Math.max(drop, 3));
+      cg.addColorStop(0, cfg.cavTop || '#120707');
+      cg.addColorStop(1, cfg.cavBot || '#2e1313');
+      sctx.fillStyle = cg;
+      sctx.fillRect(-hwFull - 2, -3, hwFull * 2 + 4, drop + 8);
+
+      const teethThresh = cfg.teethMin ?? 5.0;
+      if (cfg.teeth && drop >= teethThresh) {
+        const th = clamp(drop * 0.24, 1.4, 3.8);
+        const tg = sctx.createLinearGradient(-hwAct, 0, hwAct, 0);
+        tg.addColorStop(0, '#6e645b');
+        tg.addColorStop(0.28, '#cfc5b4');
+        tg.addColorStop(0.72, '#cfc5b4');
+        tg.addColorStop(1, '#6e645b');
+        sctx.fillStyle = tg;
+        sctx.beginPath();
+        sctx.moveTo(-hwAct * 0.78, 0.4);
+        sctx.lineTo(hwAct * 0.78, 0.4);
+        sctx.quadraticCurveTo(0, 0.4 + th * 1.12, -hwAct * 0.78, 0.4);
+        sctx.fill();
+      }
+      sctx.restore();
+
+      for (let x = xStart; x <= xEnd; x++) {
+        const d = evalDrop(x);
+        if (d < 0.15) continue;
+        const sFull = (x - hx) / Math.max(hwFull, 2);
+        const chinY = cfg.chinH - 4.0 * sFull * sFull;
+        if (chinY <= 4) continue;
+        const dstBot = chinY + d * 0.28;
+        sctx.drawImage(
+          patchBuf,
+          x, hy - 0.5, 1.2, chinY + 0.5,
+          x - hx, d - 0.5, 1.2, Math.max(2, dstBot - (d - 0.5))
+        );
+      }
+
+      sctx.strokeStyle = 'rgba(18, 10, 10, 0.82)';
+      sctx.lineWidth = hwFull > 22 ? 1.8 : 1.2;
+      sctx.beginPath();
+      sctx.moveTo(-hwFull, 0);
+      sctx.lineTo(hwFull, 0);
+      sctx.stroke();
+
+      sctx.strokeStyle = 'rgba(22, 12, 12, 0.62)';
+      sctx.lineWidth = hwFull > 22 ? 1.4 : 1.0;
+      sctx.beginPath();
+      for (let x = xStart; x <= xEnd; x++) {
+        const d = evalDrop(x);
+        if (x === xStart) sctx.moveTo(x - hx, d);
+        else sctx.lineTo(x - hx, d);
+      }
+      sctx.stroke();
+      sctx.restore();
+    }
+
+    function drawShotCam(imgSrc, zoom, u, v, shX = 0, shY = 0) {
+      const bw = W * zoom, bh = H * zoom;
+      const x0 = clamp(W * 0.5 - u * bw + shX, W - bw, 0);
+      const y0 = clamp(H * 0.5 - v * bh + shY, H - bh, 0);
+      ctx.drawImage(imgSrc, x0, y0, bw, bh);
+      return (nu, nv) => ({ x: x0 + nu * bw, y: y0 + nv * bh });
+    }
+
+    function drawDustMotes(t, count = 24, col = '220, 235, 228', alpha = 0.26) {
+      ctx.save();
+      for (let i = 0; i < count; i++) {
+        const x = ((hash(i * 19.1) * W + t * (8 + (i % 4) * 4)) % (W + 40)) - 20;
+        const y = ((hash(i * 31.7) * H + Math.sin(t * 0.8 + i) * 28 - t * 6) % (H + 40) + H + 40) % (H + 40) - 20;
+        const r = 1.1 + (i % 3) * 0.7;
+        ctx.fillStyle = `rgba(${col}, ${alpha * (0.5 + 0.5 * Math.sin(t * 2.1 + i))})`;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function drawDriftMist(t, count = 5, baseY = H * 0.82, col = '120, 172, 182', alpha = 0.20) {
+      ctx.save();
+      for (let i = 0; i < count; i++) {
+        const fx = ((t * (16 + i * 5) + i * 290) % (W + 480)) - 240;
+        const fy = baseY + Math.sin(t * 0.55 + i * 1.4) * 22;
+        const g = ctx.createRadialGradient(fx, fy, 12, fx, fy, 250);
+        g.addColorStop(0, `rgba(${col}, ${alpha})`);
+        g.addColorStop(1, `rgba(${col}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.ellipse(fx, fy, 250, 82, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function drawVignette(darkness = 0.58) {
+      const vg = ctx.createRadialGradient(W * 0.5, H * 0.48, Math.min(W, H) * 0.30, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+      vg.addColorStop(0, 'rgba(0,0,0,0)');
+      vg.addColorStop(1, `rgba(2, 5, 8, ${clamp(darkness, 0, 0.96)})`);
+      ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+    }
+
+    function drawEyeGlints(points, colorCore, colorOuter, radius, alpha) {
+      if (alpha <= 0.01) return;
+      points.forEach((pt) => {
+        const rg = ctx.createRadialGradient(pt.x, pt.y, 0.8, pt.x, pt.y, radius);
+        rg.addColorStop(0, `rgba(${colorCore}, ${alpha})`);
+        rg.addColorStop(0.32, `rgba(${colorOuter}, ${alpha * 0.68})`);
+        rg.addColorStop(1, `rgba(${colorOuter}, 0)`);
+        ctx.fillStyle = rg;
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+
+    function drawLightningFlash(t, trigT) {
+      const dt = t - trigT;
+      if (dt < 0 || dt > 0.55) return;
+      const strobe = (dt < 0.14 ? (1 - dt / 0.14) * 0.90 : 0)
+                   + (dt >= 0.22 && dt < 0.44 ? (1 - (dt - 0.22) / 0.22) * 0.62 : 0);
+      if (strobe > 0.01) {
+        ctx.fillStyle = `rgba(225, 245, 255, ${clamp(strobe, 0, 0.94)})`;
+        ctx.fillRect(0, 0, W, H);
+      }
+    }
+
+    function updateSubtitle(t) {
+      if (!subtitles || !subtitles.enabled || !subtitles.cues) {
+        subEl.style.opacity = '0';
+        return;
+      }
+      let active = null;
+      for (const c of subtitles.cues) {
+        if (t >= c.start && t <= c.end) { active = c; break; }
+      }
+      if (!active) {
+        subEl.style.opacity = '0';
+        return;
+      }
+      const html = (active.words || []).map(w => {
+        const cls = (t >= w.start && t <= w.end + 0.05) ? ' class="w-active"' : '';
+        return `<span${cls}>${w.w}</span>`;
+      }).join(' ');
+      subEl.innerHTML = html || active.text;
+      subEl.style.opacity = '1';
+    }
+
+    window.renderAtTime = function(tRaw) {
+      const t = clamp(tRaw, 0, DUR);
+      const { amp, state, speaker } = getLipState(t);
+
+      ctx.clearRect(0, 0, W, H);
+
+      // [AGENT: IMPLEMENTASIKAN KOREOGRAFI ADEGAN DI SINI, RUJUK reference_tukang_scene.html]
+      drawShotCam(SHOTS.s1, lerp(1.02, 1.12, easeInOut(t / Math.max(DUR, 0.1))), 0.50, 0.50);
+      drawDustMotes(t, 20, '210, 228, 222', 0.22);
+      drawVignette(0.62);
+
+      // Optional subtle corner location stamp
+      stampEl.textContent = '';
+      stampEl.style.opacity = '0';
+
+      updateSubtitle(t);
+
+      const fadeA = Math.max(1.0 - smoothstep(0.0, 0.75, t), smoothstep(DUR - 2.4, DUR, t));
+      fadeEl.style.opacity = fadeA.toFixed(3);
+    };
+
+    window.SCENE_DURATION = DUR;
+    window.SCENE_READY = true;
+    window.renderAtTime(0);
+  </script>
+</body>
+</html>

@@ -1,0 +1,95 @@
+{
+  "_comment": "Contoh skema series_bible.json untuk Mode Serial Multi-Episode Animasi Horor 2D",
+  "series_slug": "kos-ujung-lorong",
+  "series_title": "Kamar Kos Nomor 7 di Ujung Lorong",
+  "logline": "Seorang perantau baru menempati kamar kos murah yang selalu mengetuk dari dalam lemari setiap pukul dua dini hari.",
+  "default_ratio": "9:16",
+  "default_subtitle_enabled": false,
+  "source_inspiration": {
+    "mode": "youtube_story_adaptation",
+    "source_url": "https://www.youtube.com/watch?v=CONTOH12345",
+    "source_title": "Judul Video Referensi Cerita",
+    "source_channel": "Nama Kanal Sumber",
+    "names_changed": true,
+    "rewrite_note": "Diadaptasi ulang 100 persen orisinal menjadi naskah drama animasi multi-cast dengan dialog dan visual sendiri."
+  },
+  "visual_style": {
+    "preset": "Komik Horor Petromaks 2D",
+    "prompt_style_anchor": "2D Indonesian horror comic book animation still, bold clean hand-drawn dark ink outlines, cel-shaded moody atmospheric lighting, eerie dark teal and deep shadow palette, cinematic framing, NO text, NO speech bubbles, NO captions, NO watermarks",
+    "palette": "Dark teal malam, bayangan tinta pekat, cahaya kuning temaram di koridor kos dan warung depan."
+  },
+  "characters": [
+    {
+      "id": "tokoh_utama",
+      "name": "Raka",
+      "age": "24 tahun",
+      "appearance": "Pria Indonesia kurus, kulit sawo matang, rambut hitam pendek agak berantakan, mata sayu kurang tidur, memakai kaos oblong abu-abu tua dan celana training hitam.",
+      "voice": "Puck"
+    },
+    {
+      "id": "penjaga_kos",
+      "name": "Bu Marni",
+      "age": "55 tahun",
+      "appearance": "Wanita paruh baya berkonde rapi, memakai daster batik gelap motif parang, ekspresi dingin jarang tersenyum, selalu memegang gantungan kunci besi berkarat.",
+      "voice": "Vindemiatrix"
+    },
+    {
+      "id": "sosok_hantu",
+      "name": "Sosok Lemari",
+      "age": "Tidak diketahui",
+      "appearance": "Siluet wanita berambut panjang basah kusut menutupi wajah, kebaya lusuh robek warna pucat kehijauan, jemari panjang pucat keluar dari celah pintu lemari kayu tua.",
+      "voice": "none"
+    }
+  ],
+  "locations": [
+    {
+      "id": "koridor_kos",
+      "name": "Lorong Lantai Dua Kos Tua",
+      "description": "Lorong sempit berlantai ubin kuning kusam, dinding lembap berjamur, satu lampu neon redup berkedip di ujung lorong dekat pintu bernomor 7."
+    },
+    {
+      "id": "kamar_7",
+      "name": "Kamar Kos Nomor 7",
+      "description": "Kamar sempit berdinding hijau pudar, kasur tipis di sudut, jendela teralis menghadap pohon kamboja, dan lemari kayu jati tua yang pintunya selalu sedikit terbuka."
+    }
+  ],
+  "voice_cast": {
+    "narrator": {
+      "voice": "Algenib",
+      "role": "Narator horor malam (bass gelap, pelan, jeda mencekam)"
+    },
+    "characters": {
+      "tokoh_utama": "Puck",
+      "penjaga_kos": "Vindemiatrix"
+    }
+  },
+  "episodes": [
+    {
+      "episode_number": 1,
+      "title": "Syarat Aneh dari Ibu Kos",
+      "opening_hook": "Kamar itu paling murah se-kecamatan, tapi ada satu larangan yang tidak boleh dilanggar lewat tengah malam.",
+      "story_beats": [
+        "Raka datang malam hari membawa ransel dan disambut Bu Marni di lorong redup.",
+        "Bu Marni menyerahkan kunci kamar 7 dan berpesan keras agar tidak pernah membuka lemari kayu pojok.",
+        "Malam pertama pukul 02.00, terdengar tiga ketukan pelan dari dalam lemari."
+      ],
+      "silent_dread_moment": "5 detik sunyi saat Raka menatap gagang pintu lemari yang perlahan berputar dari dalam.",
+      "climax_or_jumpscare": "Pintu lemari terbuka sedikit dan sepasang mata pucat mengintip tepat di celah gelap.",
+      "ending_cliffhanger": "Keesokan paginya Raka menemukan secarik kertas tua di bawah kasur bertuliskan nama penyewa sebelumnya."
+    },
+    {
+      "episode_number": 2,
+      "title": "Catatan Penyewa Sebelumnya",
+      "recap_from_previous": "Setelah pintu lemari terbuka sendiri pukul dua pagi, Raka menemukan catatan misterius di bawah kasurnya.",
+      "opening_hook": "Isi catatan itu cuma dua kalimat, tapi cukup membuat bulu kuduk Raka berdiri seketika.",
+      "story_beats": [
+        "Raka membaca tulisan tangan gemetar yang memperingatkan soal suara ketukan tiga kali.",
+        "Raka bertanya ke pemilik warung sebelah dan baru tahu kamar 7 sudah kosong selama tiga tahun.",
+        "Malam kedua, lampu lorong padam total dan suara langkah kaki berhenti tepat di depan pintu kamar."
+      ],
+      "silent_dread_moment": "6 detik hening saat bayangan kaki berhenti di celah bawah pintu kamar.",
+      "climax_or_jumpscare": "Ketukan tidak lagi datang dari lemari, melainkan bersamaan dari pintu depan dan bawah kasur.",
+      "ending_cliffhanger": "Ponsel Raka berdering dari nomor tidak dikenal dengan suara bisikan yang persis seperti suara Bu Marni."
+    }
+  ]
+}
